@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工件缺陷模型训练台</title>
+<style>
+  :root { --bd: #d0d7de; --bg: #f6f8fa; --accent: #0969da; --danger: #cf222e; }
+  * { box-sizing: border-box; }
+  body { font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+         margin: 0; padding: 24px; background: var(--bg); color: #1f2328; }
+  h1 { font-size: 20px; margin: 0 0 16px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; max-width: 1100px; }
+  .card { background: #fff; border: 1px solid var(--bd); border-radius: 8px; padding: 16px; }
+  .card h2 { font-size: 15px; margin: 0 0 12px; }
+  label { display: block; font-size: 13px; margin: 8px 0 4px; color: #57606a; }
+  input, button { font: inherit; }
+  input[type=number], input[type=text] {
+    width: 100%; padding: 6px 8px; border: 1px solid var(--bd); border-radius: 6px; }
+  button { padding: 7px 14px; border: 1px solid var(--bd); border-radius: 6px;
+           background: #f6f8fa; cursor: pointer; margin-right: 8px; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 13px; }
+  .kv dt { color: #57606a; } .kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .ids { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all;
+         max-height: 90px; overflow: auto; background: var(--bg); padding: 6px;
+         border-radius: 6px; border: 1px solid var(--bd); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 170px; overflow: auto; }
+  .chip { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--bd);
+          cursor: pointer; user-select: none; font-variant-numeric: tabular-nums; }
+  .chip.marked { background: #ffebe9; border-color: var(--danger); color: var(--danger);
+                 text-decoration: line-through; }
+  .msg { font-size: 13px; padding: 8px 10px; border-radius: 6px; background: var(--bg);
+         border: 1px solid var(--bd); min-height: 20px; white-space: pre-wrap; }
+  .msg.empty { background: #fff8c5; border-color: #d4a72c; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > div { flex: 1; }
+  .hint { font-size: 12px; color: #57606a; margin-top: 6px; }
+  .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px;
+          background: var(--bg); border: 1px solid var(--bd); }
+  .pill.running { background: #ddf4ff; border-color: var(--accent); color: var(--accent); }
+  .pill.empty { background: #fff8c5; border-color: #d4a72c; }
+  .pill.finished { background: #dafbe1; border-color: #1a7f37; color: #1a7f37; }
+</style>
+</head>
+<body>
+<h1>工件缺陷模型训练台 <span id="statusPill" class="pill">未开始</span></h1>
+<div class="grid">
+  <div class="card">
+    <h2>训练控制</h2>
+    <button id="startBtn" class="primary">启动新一轮训练</button>
+    <button id="resetBtn">重置全部状态</button>
+    <div class="row" style="margin-top:12px">
+      <div><label>单批样本数 batch_size</label><input id="batchSize" type="number" min="1" value="8"></div>
+      <div><label>读文件延迟（秒）</label><input id="readDelay" type="number" min="0" step="0.05" value="0.2"></div>
+      <div><label>单批训练延迟（秒）</label><input id="trainDelay" type="number" min="0" step="0.05" value="0.2"></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div style="flex:2"><label>批量输入样本编号（逗号分隔）</label>
+        <input id="idInput" type="text" placeholder="例如 3,11,27"></div>
+      <div style="flex:0; align-self:end">
+        <button id="markBtn">标记剔除</button>
+        <button id="unmarkBtn">取消标记</button>
+      </div>
+    </div>
+    <p class="hint">规则：训练进行中标记的样本本轮仍按开轮名单训练，下一轮才剔除；空名单时启动会暂停并提示。</p>
+    <h2 style="margin-top:16px">消息</h2>
+    <div id="message" class="msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>运行指标</h2>
+    <dl class="kv">
+      <dt>轮次</dt><dd id="roundNo">—</dd>
+      <dt>本轮名单数</dt><dd id="rosterSize">—</dd>
+      <dt>实训样本编号</dt><dd><div id="trainedIds" class="ids">—</div></dd>
+      <dt>本轮更新步数</dt><dd id="roundSteps">—</dd>
+      <dt>累计更新步数</dt><dd id="cumSteps">—</dd>
+      <dt>首轮等待（换轮到首批就绪 ms）</dt><dd id="waitMs">—</dd>
+      <dt>实际读文件次数</dt><dd id="fileReads">—</dd>
+      <dt>最近一批 loss / acc</dt><dd id="lossAcc">—</dd>
+      <dt>已剔除标记</dt><dd><div id="markedIds" class="ids">—</div></dd>
+      <dt>分类器权重 w / b</dt><dd id="weights" class="ids">—</dd>
+    </dl>
+  </div>
+
+  <div class="card" style="grid-column: 1 / -1">
+    <h2>全部样本（点击切换剔除标记，红色为已标记，下一轮生效）</h2>
+    <div id="chips" class="chips"></div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => ({}))).detail || res.status;
+    throw new Error(detail);
+  }
+  return res.json();
+}
+function post(path, body) {
+  return api(path, {method: "POST", headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify(body || {})});
+}
+function parseIds() {
+  return $("idInput").value.split(/[,\s]+/).filter(Boolean).map(Number);
+}
+async function render() {
+  const s = await api("/api/state");
+  const r = s.round;
+  $("statusPill").textContent = r.status === "idle" ? "未开始" : r.status;
+  $("statusPill").className = "pill " + (s.running ? "running" : r.status);
+  $("startBtn").disabled = s.running;
+  $("resetBtn").disabled = s.running;
+  $("batchSize").value = s.config.batch_size;
+  $("readDelay").value = s.config.read_delay;
+  $("trainDelay").value = s.config.train_delay;
+  $("roundNo").textContent = r.round_no || "—";
+  $("rosterSize").textContent = r.roster.length;
+  $("trainedIds").textContent = r.trained_ids.length ? r.trained_ids.join(", ") : "—";
+  $("roundSteps").textContent = r.update_steps;
+  $("cumSteps").textContent = r.cumulative_update_steps;
+  $("waitMs").textContent = r.first_batch_wait_ms === null ? "—" : r.first_batch_wait_ms + " ms";
+  $("fileReads").textContent = r.file_reads;
+  $("lossAcc").textContent = r.last_loss === null ? "—"
+      : r.last_loss + " / " + r.last_accuracy;
+  $("markedIds").textContent = s.marked_ids.length ? s.marked_ids.join(", ") : "（无）";
+  $("weights").textContent =
+      "[" + s.classifier.weights.map(v => v.toFixed(4)).join(", ") +
+      "]  b=" + s.classifier.bias.toFixed(4);
+  const msg = $("message");
+  msg.textContent = r.message || "";
+  msg.className = "msg" + (r.status === "empty" ? " empty" : "");
+
+  const chips = $("chips");
+  chips.innerHTML = "";
+  for (const id of s.all_sample_ids) {
+    const el = document.createElement("span");
+    el.className = "chip" + (s.marked_ids.includes(id) ? " marked" : "");
+    el.textContent = id;
+    el.onclick = async () => {
+      try { await post(s.marked_ids.includes(id) ? "/api/unmark" : "/api/mark", {ids: [id]}); render(); }
+      catch (e) { alert(e.message); }
+    };
+    chips.appendChild(el);
+  }
+}
+$("startBtn").onclick = async () => {
+  try { await post("/api/train/start"); } catch (e) { alert(e.message); }
+  render();
+};
+$("resetBtn").onclick = async () => {
+  try { await post("/api/reset"); render(); } catch (e) { alert(e.message); }
+};
+$("markBtn").onclick = async () => {
+  try { await post("/api/mark", {ids: parseIds()}); render(); } catch (e) { alert(e.message); }
+};
+$("unmarkBtn").onclick = async () => {
+  try { await post("/api/unmark", {ids: parseIds()}); render(); } catch (e) { alert(e.message); }
+};
+for (const id of ["batchSize", "readDelay", "trainDelay"]) {
+  $(id).onchange = async () => {
+    try {
+      await api("/api/config", {method: "PUT",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          batch_size: Number($("batchSize").value),
+          read_delay: Number($("readDelay").value),
+          train_delay: Number($("trainDelay").value)})});
+    } catch (e) { alert(e.message); }
+    render();
+  };
+}
+render();
+setInterval(render, 500);
+</script>
+</body>
+</html>

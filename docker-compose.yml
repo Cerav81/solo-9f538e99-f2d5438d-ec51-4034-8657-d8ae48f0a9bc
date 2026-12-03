@@ -1,0 +1,9 @@
+services:
+  trainer:
+    build: .
+    container_name: defect-trainer
+    ports:
+      - "8000:8000"
+    environment:
+      SAMPLE_DATA_DIR: /app/data
+    restart: unless-stopped
