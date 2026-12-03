@@ -183,4 +183,5 @@ async def test_config_validation() -> None:
         mgr.update_config(batch_size=None, read_delay=-1, train_delay=None)
     mgr.update_config(batch_size=12, read_delay=0.05, train_delay=0.25)
     cfg = mgr.get_state()["config"]
-    assert cfg == {"batch_size": 12, "read_delay": 0.05, "train_delay": 0.25}
+    assert cfg == {"batch_size": 12, "read_delay": 0.05, "train_delay": 0.25,
+                   "trace_fail_batch": None}

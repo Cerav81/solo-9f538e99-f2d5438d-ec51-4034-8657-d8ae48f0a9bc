@@ -97,3 +97,76 @@ def test_marking_mid_round_does_not_change_it() -> None:
 def test_invalid_config_rejected(client: TestClient) -> None:
     res = client.put("/api/config", json={"batch_size": 0})
     assert res.status_code == 422  # pydantic ge=1
+
+
+def _any_csv_sha(client: TestClient) -> str:
+    versions = client.get("/api/trace/csv-versions").json()["versions"]
+    return next(v for v in versions
+                if v["file_name"] == "samples_part1.csv")["sha256"]
+
+
+def test_trace_query_direct_and_inherited_via_http(client: TestClient) -> None:
+    client.put("/api/config", json={"batch_size": 8, "read_delay": 0,
+                                    "train_delay": 0})
+    client.post("/api/train/start")
+    _wait_finished(client)
+
+    sha = _any_csv_sha(client)
+    res = client.get("/api/trace/sample", params={"sample_id": 0, "sha256": sha})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["sample_id"] == 0
+    assert body["sha256"] == sha
+    assert len(body["direct"]) == 1
+    assert body["direct"][0]["round_no"] == 1
+    assert body["inherited"] == []
+
+    # Second round keeps using the same version, so it is also direct.
+    client.post("/api/train/start")
+    _wait_finished(client)
+    body = client.get("/api/trace/sample",
+                      params={"sample_id": 0, "sha256": sha}).json()
+    assert [r["round_no"] for r in body["direct"]] == [1, 2]
+
+
+def test_trace_write_failure_round_is_absent_from_results(client: TestClient) -> None:
+    client.put("/api/config", json={"batch_size": 8, "read_delay": 0,
+                                    "train_delay": 0, "trace_fail_batch": 2})
+    client.post("/api/train/start")
+    state = _wait_finished(client)
+    assert state["round"]["status"] == "failed"
+    assert state["round"]["update_steps"] == 2
+    assert "模拟写入失败" in state["round"]["fail_reason"]
+    assert client.get("/api/trace/csv-versions").json()["versions"] == []
+
+    # Clear injection and run a successful round.
+    client.post("/api/config/clear-fail-injection")
+    client.post("/api/train/start")
+    _wait_finished(client)
+    versions = client.get("/api/trace/csv-versions").json()["versions"]
+    assert len(versions) == 2  # two shards, one version each
+
+
+def test_reset_keeps_old_chain_queryable(client: TestClient) -> None:
+    client.put("/api/config", json={"batch_size": 8, "read_delay": 0,
+                                    "train_delay": 0})
+    client.post("/api/train/start")
+    _wait_finished(client)
+    chain_before = client.get("/api/state").json()["chain_id"]
+
+    client.post("/api/reset")
+    chain_after = client.get("/api/state").json()["chain_id"]
+    assert chain_after != chain_before
+
+    chains = client.get("/api/trace/chains").json()["chains"]
+    ids = [c["chain_id"] for c in chains]
+    assert chain_before in ids and chain_after in ids
+    reset_chain = next(c for c in chains if c["chain_id"] == chain_after)
+    assert reset_chain["base_chain_id"] is None
+    old_chain = next(c for c in chains if c["chain_id"] == chain_before)
+    assert old_chain["rounds"][0]["status"] == "finished"
+
+
+def test_trace_sample_requires_sha_param(client: TestClient) -> None:
+    assert client.get("/api/trace/sample",
+                      params={"sample_id": 0}).status_code == 422

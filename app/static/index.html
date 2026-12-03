@@ -10,12 +10,13 @@
   body { font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
          margin: 0; padding: 24px; background: var(--bg); color: #1f2328; }
   h1 { font-size: 20px; margin: 0 0 16px; }
+  h3 { font-size: 14px; margin: 14px 0 8px; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; max-width: 1100px; }
   .card { background: #fff; border: 1px solid var(--bd); border-radius: 8px; padding: 16px; }
   .card h2 { font-size: 15px; margin: 0 0 12px; }
   label { display: block; font-size: 13px; margin: 8px 0 4px; color: #57606a; }
-  input, button { font: inherit; }
-  input[type=number], input[type=text] {
+  input, button, select { font: inherit; }
+  input[type=number], input[type=text], select {
     width: 100%; padding: 6px 8px; border: 1px solid var(--bd); border-radius: 6px; }
   button { padding: 7px 14px; border: 1px solid var(--bd); border-radius: 6px;
            background: #f6f8fa; cursor: pointer; margin-right: 8px; }
@@ -34,6 +35,7 @@
   .msg { font-size: 13px; padding: 8px 10px; border-radius: 6px; background: var(--bg);
          border: 1px solid var(--bd); min-height: 20px; white-space: pre-wrap; }
   .msg.empty { background: #fff8c5; border-color: #d4a72c; }
+  .msg.failed { background: #ffebe9; border-color: var(--danger); color: var(--danger); }
   .row { display: flex; gap: 8px; align-items: center; }
   .row > div { flex: 1; }
   .hint { font-size: 12px; color: #57606a; margin-top: 6px; }
@@ -42,6 +44,15 @@
   .pill.running { background: #ddf4ff; border-color: var(--accent); color: var(--accent); }
   .pill.empty { background: #fff8c5; border-color: #d4a72c; }
   .pill.finished { background: #dafbe1; border-color: #1a7f37; color: #1a7f37; }
+  .pill.failed { background: #ffebe9; border-color: var(--danger); color: var(--danger); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { border: 1px solid var(--bd); padding: 5px 8px; text-align: left;
+            font-variant-numeric: tabular-nums; }
+  th { background: var(--bg); color: #57606a; font-weight: 600; }
+  .tag-direct { color: #1a7f37; font-weight: 600; }
+  .tag-inherit { color: #9a6700; font-weight: 600; }
+  .hash { font-family: ui-monospace, monospace; font-size: 11px; word-break: break-all; }
+  .muted { color: #57606a; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -50,11 +61,18 @@
   <div class="card">
     <h2>训练控制</h2>
     <button id="startBtn" class="primary">启动新一轮训练</button>
-    <button id="resetBtn">重置全部状态</button>
+    <button id="resetBtn">重置全部状态（开新链）</button>
     <div class="row" style="margin-top:12px">
       <div><label>单批样本数 batch_size</label><input id="batchSize" type="number" min="1" value="8"></div>
       <div><label>读文件延迟（秒）</label><input id="readDelay" type="number" min="0" step="0.05" value="0.2"></div>
       <div><label>单批训练延迟（秒）</label><input id="trainDelay" type="number" min="0" step="0.05" value="0.2"></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div style="flex:1"><label>溯源写入失败注入：第 N 批失败（留空关闭）</label>
+        <input id="failBatch" type="number" min="1" placeholder="例如 2"></div>
+      <div style="flex:0; align-self:end">
+        <button id="clearFailBtn">关闭注入</button>
+      </div>
     </div>
     <div class="row" style="margin-top:8px">
       <div style="flex:2"><label>批量输入样本编号（逗号分隔）</label>
@@ -64,7 +82,8 @@
         <button id="unmarkBtn">取消标记</button>
       </div>
     </div>
-    <p class="hint">规则：训练进行中标记的样本本轮仍按开轮名单训练，下一轮才剔除；空名单时启动会暂停并提示。</p>
+    <p class="hint">规则：训练进行中标记的样本本轮仍按开轮名单训练，下一轮才剔除；空名单时启动会暂停并提示。
+      溯源记录齐全的轮次才算成功；写入失败的轮次不进溯源结果，模型回滚到开轮前。</p>
     <h2 style="margin-top:16px">消息</h2>
     <div id="message" class="msg"></div>
   </div>
@@ -72,17 +91,46 @@
   <div class="card">
     <h2>运行指标</h2>
     <dl class="kv">
+      <dt>模型链</dt><dd id="chainId">—</dd>
       <dt>轮次</dt><dd id="roundNo">—</dd>
       <dt>本轮名单数</dt><dd id="rosterSize">—</dd>
       <dt>实训样本编号</dt><dd><div id="trainedIds" class="ids">—</div></dd>
-      <dt>本轮更新步数</dt><dd id="roundSteps">—</dd>
+      <dt>本轮更新步数（已算批数）</dt><dd id="roundSteps">—</dd>
       <dt>累计更新步数</dt><dd id="cumSteps">—</dd>
       <dt>首轮等待（换轮到首批就绪 ms）</dt><dd id="waitMs">—</dd>
       <dt>实际读文件次数</dt><dd id="fileReads">—</dd>
       <dt>最近一批 loss / acc</dt><dd id="lossAcc">—</dd>
+      <dt>失败原因</dt><dd id="failReason">—</dd>
       <dt>已剔除标记</dt><dd><div id="markedIds" class="ids">—</div></dd>
       <dt>分类器权重 w / b</dt><dd id="weights" class="ids">—</dd>
     </dl>
+  </div>
+
+  <div class="card" style="grid-column: 1 / -1">
+    <h2>工件溯源查询（质检员重验筛查）</h2>
+    <div class="row">
+      <div style="flex:2">
+        <label>CSV 版本（以实际读入内容的 SHA-256 为准，仅列成功轮读过的版本）</label>
+        <select id="versionSelect"></select>
+      </div>
+      <div style="flex:1">
+        <label>工件编号</label>
+        <input id="traceSampleId" type="number" min="0" placeholder="例如 5">
+      </div>
+      <div style="flex:0; align-self:end">
+        <button id="traceBtn" class="primary">查询需重验的轮次</button>
+      </div>
+    </div>
+    <p id="traceHint" class="hint">直接使用 = 该轮确实用此版本训练过该工件；仅继承 = 同链后续轮次（或重启后的后继链）沿用了这些权重但未直接使用该记录。</p>
+    <h3>直接使用该记录的模型轮次</h3>
+    <table id="directTable"><thead><tr><th>模型链</th><th>轮次</th><th>来源分片</th><th>登记时间</th></tr></thead>
+      <tbody></tbody></table>
+    <h3>仅继承这些权重的后续轮次</h3>
+    <table id="inheritedTable"><thead><tr><th>模型链</th><th>轮次</th></tr></thead>
+      <tbody></tbody></table>
+    <h3>本地数据卷中的模型链（重置/重启后的旧链仍可查询）</h3>
+    <table id="chainsTable"><thead><tr><th>链编号</th><th>来源</th><th>继承自</th><th>初始步数</th><th>成功轮次</th></tr></thead>
+      <tbody></tbody></table>
   </div>
 
   <div class="card" style="grid-column: 1 / -1">
@@ -108,6 +156,9 @@ function post(path, body) {
 function parseIds() {
   return $("idInput").value.split(/[,\s]+/).filter(Boolean).map(Number);
 }
+function fmtTime(ts) {
+  return ts ? new Date(ts * 1000).toLocaleTimeString() : "—";
+}
 async function render() {
   const s = await api("/api/state");
   const r = s.round;
@@ -118,6 +169,8 @@ async function render() {
   $("batchSize").value = s.config.batch_size;
   $("readDelay").value = s.config.read_delay;
   $("trainDelay").value = s.config.train_delay;
+  $("failBatch").value = s.config.trace_fail_batch ?? "";
+  $("chainId").textContent = s.chain_id;
   $("roundNo").textContent = r.round_no || "—";
   $("rosterSize").textContent = r.roster.length;
   $("trainedIds").textContent = r.trained_ids.length ? r.trained_ids.join(", ") : "—";
@@ -127,13 +180,15 @@ async function render() {
   $("fileReads").textContent = r.file_reads;
   $("lossAcc").textContent = r.last_loss === null ? "—"
       : r.last_loss + " / " + r.last_accuracy;
+  $("failReason").textContent = r.fail_reason || "—";
   $("markedIds").textContent = s.marked_ids.length ? s.marked_ids.join(", ") : "（无）";
   $("weights").textContent =
       "[" + s.classifier.weights.map(v => v.toFixed(4)).join(", ") +
       "]  b=" + s.classifier.bias.toFixed(4);
   const msg = $("message");
   msg.textContent = r.message || "";
-  msg.className = "msg" + (r.status === "empty" ? " empty" : "");
+  msg.className = "msg" + (r.status === "empty" ? " empty"
+                          : r.status === "failed" ? " failed" : "");
 
   const chips = $("chips");
   chips.innerHTML = "";
@@ -147,7 +202,69 @@ async function render() {
     };
     chips.appendChild(el);
   }
+
+  await renderTraceMeta();
 }
+async function renderTraceMeta() {
+  const [{versions}, {chains}] = await Promise.all([
+    api("/api/trace/csv-versions"), api("/api/trace/chains")]);
+  const sel = $("versionSelect");
+  const previous = sel.value;
+  sel.innerHTML = "";
+  if (!versions.length) {
+    const opt = document.createElement("option");
+    opt.value = ""; opt.textContent = "（尚无成功轮次，先完成一轮训练）";
+    sel.appendChild(opt);
+  } else {
+    for (const v of versions) {
+      const opt = document.createElement("option");
+      opt.value = v.sha256;
+      opt.textContent = `${v.file_name}  ${v.sha256.slice(0, 16)}…  首见 ${v.chain_id}#${v.round_no}`;
+      sel.appendChild(opt);
+    }
+    if (versions.some(v => v.sha256 === previous)) sel.value = previous;
+  }
+
+  const tb = $("chainsTable").querySelector("tbody");
+  tb.innerHTML = "";
+  for (const c of chains) {
+    const tr = document.createElement("tr");
+    const rounds = c.rounds.map(x => `#${x.round_no}(${x.update_steps}步)`).join(", ") || "—";
+    tr.innerHTML = `<td>${c.chain_id}</td><td>${c.origin}</td>`
+      + `<td>${c.base_chain_id || "—"}</td><td>${c.init_steps}</td><td>${rounds}</td>`;
+    tb.appendChild(tr);
+  }
+}
+async function runTraceQuery() {
+  const sha = $("versionSelect").value;
+  const sampleId = Number($("traceSampleId").value);
+  if (!sha) { alert("还没有可选的 CSV 版本，请先完成一轮训练。"); return; }
+  if (Number.isNaN(sampleId)) { alert("请填写工件编号。"); return; }
+  const res = await api(`/api/trace/sample?sample_id=${sampleId}&sha256=${sha}`);
+  const directTb = $("directTable").querySelector("tbody");
+  const inhTb = $("inheritedTable").querySelector("tbody");
+  directTb.innerHTML = ""; inhTb.innerHTML = "";
+  if (!res.direct.length) {
+    directTb.innerHTML = `<tr><td colspan="4" class="muted">没有轮次直接使用该记录</td></tr>`;
+  }
+  for (const d of res.direct) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${d.chain_id}</td><td>#${d.round_no}</td>`
+      + `<td>${d.file_name}</td><td>${fmtTime(d.trained_at)}</td>`;
+    directTb.appendChild(tr);
+  }
+  if (!res.inherited.length) {
+    inhTb.innerHTML = `<tr><td colspan="2" class="muted">无仅继承的后续轮次</td></tr>`;
+  }
+  for (const d of res.inherited) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${d.chain_id}</td><td>#${d.round_no}</td>`;
+    inhTb.appendChild(tr);
+  }
+  $("traceHint").textContent =
+    `工件 ${sampleId}｜版本 ${sha.slice(0, 16)}…：直接使用 ${res.direct.length} 轮，仅继承 ${res.inherited.length} 轮。`;
+}
+$("traceBtn").onclick = () => runTraceQuery().catch(e => alert(e.message));
 $("startBtn").onclick = async () => {
   try { await post("/api/train/start"); } catch (e) { alert(e.message); }
   render();
@@ -161,15 +278,23 @@ $("markBtn").onclick = async () => {
 $("unmarkBtn").onclick = async () => {
   try { await post("/api/unmark", {ids: parseIds()}); render(); } catch (e) { alert(e.message); }
 };
-for (const id of ["batchSize", "readDelay", "trainDelay"]) {
+$("clearFailBtn").onclick = async () => {
+  try { await post("/api/config/clear-fail-injection"); render(); }
+  catch (e) { alert(e.message); }
+};
+for (const id of ["batchSize", "readDelay", "trainDelay", "failBatch"]) {
   $(id).onchange = async () => {
     try {
+      const payload = {
+        batch_size: Number($("batchSize").value),
+        read_delay: Number($("readDelay").value),
+        train_delay: Number($("trainDelay").value)};
+      const fb = $("failBatch").value;
+      if (fb !== "") payload.trace_fail_batch = Number(fb);
       await api("/api/config", {method: "PUT",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({
-          batch_size: Number($("batchSize").value),
-          read_delay: Number($("readDelay").value),
-          train_delay: Number($("trainDelay").value)})});
+        body: JSON.stringify(payload)});
+      if (fb === "") await post("/api/config/clear-fail-injection");
     } catch (e) { alert(e.message); }
     render();
   };

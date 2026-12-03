@@ -3,3 +3,6 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+data/traceability.db
+data/traceability.db-wal
+data/traceability.db-shm

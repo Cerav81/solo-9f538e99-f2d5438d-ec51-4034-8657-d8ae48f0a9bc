@@ -51,5 +51,12 @@ class LogisticClassifier:
         return {
             "weights": [float(w) for w in self.weights],
             "bias": float(self.bias),
-            "update_steps": self.update_steps,
+            "update_steps": int(self.update_steps),
         }
+
+    def restore(self, weights: list[float], bias: float,
+                update_steps: int) -> None:
+        """Restore weights/bias/step count (round rollback, restart)."""
+        self.weights = np.array(weights, dtype=np.float64)
+        self.bias = float(bias)
+        self.update_steps = int(update_steps)

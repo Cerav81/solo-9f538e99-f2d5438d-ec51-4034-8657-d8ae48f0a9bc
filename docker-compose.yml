@@ -6,4 +6,13 @@ services:
       - "8000:8000"
     environment:
       SAMPLE_DATA_DIR: /app/data
+      TRACE_DB_PATH: /app/data/traceability.db
+    volumes:
+      # Local data volume: the traceability DB (old model chains) and the CSV
+      # shards survive container restarts and `docker compose down`.  On first
+      # start Docker copies the image-baked CSVs into the fresh volume.
+      - trainer-data:/app/data
     restart: unless-stopped
+
+volumes:
+  trainer-data:
